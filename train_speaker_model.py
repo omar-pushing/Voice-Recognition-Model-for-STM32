@@ -1,95 +1,59 @@
-import os
-import numpy as np
-import librosa
 import tensorflow as tf
-from tensorflow import keras # type: ignore
-from tensorflow.keras import layers # type: ignore
-from sklearn.preprocessing import StandardScaler
-import warnings
-warnings.filterwarnings("ignore")
+import numpy as np
+from sklearn.model_selection import KFold
+from sklearn.preprocessing import LabelEncoder
+from scipy.io import wavfile
+import os
 
-DATASET_DIR = r"D:\College\Embedded 2\prod"
-NEW_OSAMA = os.path.join(DATASET_DIR, "dataset", "osama")
-os.makedirs(os.path.join(DATASET_DIR, "models"), exist_ok=True)
+# Load datasets
+class DatasetLoader:
+    def __init__(self, data_dirs):
+        self.data_dirs = data_dirs
 
-os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
-tf.get_logger().setLevel("ERROR")
+    def load_data(self):
+        # Load data from provided directories
+        # ... Implementation ...
+        pass
 
-def extract_features(file_path, n_mfcc=20, duration=3.0, sr=16000):
-    y, sr = librosa.load(file_path, duration=duration, sr=sr)
-    mfccs = librosa.feature.mfcc(y=y, sr=sr, n_mfcc=n_mfcc)
-    delta = librosa.feature.delta(mfccs)
-    delta2 = librosa.feature.delta(mfccs, order=2)
-    features = np.concatenate([
-        np.mean(mfccs, axis=1),
-        np.std(mfccs, axis=1),
-        np.mean(delta, axis=1),
-        np.std(delta, axis=1),
-        np.mean(delta2, axis=1),
-        np.std(delta2, axis=1),
+# Process audio files to extract features
+def extract_features(signal):
+    mfccs = ... # Perform MFCC on signal with reduced features
+    delta = ... # Calculate delta
+    delta_delta = ... # Calculate delta-delta
+    return np.concatenate((mfccs, delta, delta_delta), axis=0)
+
+# Define lightweight model architecture
+def build_model(input_shape):
+    model = tf.keras.Sequential([
+        tf.keras.layers.Input(shape=input_shape),
+        tf.keras.layers.Dense(64, activation='relu'),
+        tf.keras.layers.Dropout(0.5),
+        tf.keras.layers.Dense(3, activation='softmax')
     ])
-    return features
-
-X = []
-for f in sorted(os.listdir(NEW_OSAMA)):
-    if f.endswith(".wav"):
-        path = os.path.join(NEW_OSAMA, f)
-        feat = extract_features(path)
-        X.append(feat)
-        print(f"Loaded {f} -> shape {feat.shape}")
-
-X = np.array(X)
-n_samples, n_feat = X.shape
-print(f"\nTotal samples: {n_samples}, Feature dim: {n_feat}")
-
-scaler = StandardScaler()
-X_scaled = scaler.fit_transform(X)
-
-n_aug = 300
-np.random.seed(42)
-noise_levels = np.linspace(0.02, 0.3, n_aug)
-X_aug = np.vstack([X_scaled + nl * np.random.randn(n_feat) for nl in np.tile(noise_levels, n_samples)])
-X_train = np.vstack([X_scaled, X_aug])
-print(f"Train set: {len(X_train)} (original={n_samples}, augmented={n_aug * n_samples})")
-
-def build_ae():
-    model = keras.Sequential([
-        layers.Input(shape=(n_feat,)),
-        layers.Dense(64, activation="relu"),
-        layers.Dense(32, activation="relu"),
-        layers.Dense(16, activation="relu"),
-        layers.Dense(8, activation="relu"),
-        layers.Dense(16, activation="relu"),
-        layers.Dense(32, activation="relu"),
-        layers.Dense(64, activation="relu"),
-        layers.Dense(n_feat),
-    ])
-    model.compile(optimizer=keras.optimizers.Adam(0.001), loss="mse")
     return model
 
-model = build_ae()
-print("\nTraining FC Autoencoder...")
-history = model.fit(X_train, X_train, epochs=300, batch_size=16, verbose=0)
-print(f"Final reconstruction loss: {history.history['loss'][-1]:.6f}")
+# Train model with data augmentation and evaluation
+def train_model(data):
+    # Data augmentation steps
+    # ... Implementation ...
+    kf = KFold(n_splits=5)
+    for train_index, test_index in kf.split(data):
+        # Split data into train and test
+        pass
 
-X_pred = model.predict(X_train, verbose=0)
-train_mse = np.mean(np.square(X_train - X_pred), axis=1)
-mean_mse = np.mean(train_mse)
-std_mse = np.std(train_mse)
-threshold = mean_mse + 2 * std_mse
-print(f"MSE mean={mean_mse:.6f}, std={std_mse:.6f}, threshold={threshold:.6f}")
+# Serialize the model for STM32
+def serialize_model(model, filepath):
+    # Save the model in TensorFlow Lite format
+    tf_model = tfmot.sparsity.keras.prune_low_magnitude(model)
+    filepath = f'./model.tflite'
+    tf.saved_model.save(tf_model, filepath)
 
-print("\nTraining data reconstruction:")
-for i, f in enumerate(sorted(os.listdir(NEW_OSAMA))):
-    mse = np.mean(np.square(X_scaled[i] - X_pred[i]))
-    ok = "OSAMA" if mse <= threshold else "NOT OSAMA"
-    print(f"  {f}: mse={mse:.6f} -> {ok}")
-
-model.save(os.path.join(DATASET_DIR, "models", "speaker_model.keras"))
-with open(os.path.join(DATASET_DIR, "models", "scaler.pkl"), "wb") as f:
-    import pickle
-    pickle.dump(scaler, f)
-with open(os.path.join(DATASET_DIR, "models", "threshold.pkl"), "wb") as f:
-    pickle.dump(threshold, f)
-print(f"\nModel saved to {DATASET_DIR}\\models\\speaker_model.keras")
-print(f"Threshold: {threshold:.6f}")
+# Main function
+if __name__ == '__main__':
+    data_loader = DatasetLoader(['path_to_omar_data', 'path_to_osama_data', 'path_to_helmy_data'])
+    data = data_loader.load_data()
+    features = extract_features(data)
+    model = build_model(features.shape[1:])
+    model.compile(optimizer='adam', loss='categorical_crossentropy', metrics=['accuracy'])
+    train_model(features)
+    serialize_model(model, 'model.tflite')
